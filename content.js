@@ -1,7 +1,8 @@
 (() => {
   const HOST_ID = "chatgpt-render-plus-map";
-  const MESSAGE_SELECTOR =
-    '[data-message-author-role="user"], [data-message-author-role="assistant"]';
+  const TURN_SELECTOR = "[data-virtualized-turn]";
+  const FALLBACK_MESSAGE_SELECTOR =
+    '[data-conversation-role="user"], [data-chatgpt-assistant-response]';
 
   if (document.getElementById(HOST_ID)) {
     return;
@@ -19,8 +20,8 @@
       color: #202123;
       font: 13px/1.4 Inter, ui-sans-serif, system-ui, sans-serif;
       position: fixed;
-      inset: 88px 16px 96px auto;
-      width: 248px;
+      inset: 88px 0 96px auto;
+      width: 264px;
       z-index: 2147483000;
       pointer-events: none;
       color-scheme: light dark;
@@ -43,6 +44,7 @@
       max-height: 720px;
       overflow: hidden;
       border-radius: 14px;
+      margin-right: 16px;
     }
 
     .header {
@@ -141,11 +143,12 @@
     .launcher {
       background: color-mix(in srgb, Canvas 94%, CanvasText);
       border-radius: 999px;
-      bottom: 0;
       height: 42px;
-      padding: 0 14px;
+      padding: 0 10px;
       position: absolute;
       right: 0;
+      top: 50%;
+      transform: translateY(-50%);
     }
 
     [hidden] { display: none !important; }
@@ -153,12 +156,12 @@
     @media (max-width: 760px) {
       :host {
         bottom: 82px;
-        inset: auto 10px 82px auto;
+        inset: auto 0 82px auto;
         max-height: 46vh;
-        width: min(248px, calc(100vw - 20px));
+        width: min(264px, calc(100vw - 10px));
       }
-      .panel { height: min(46vh, 440px); }
-      .launcher { bottom: -54px; }
+      .panel { height: min(46vh, 440px); margin-right: 10px; }
+      .launcher { top: 50%; }
     }
   `;
 
@@ -191,7 +194,9 @@
   const launcher = document.createElement("button");
   launcher.className = "launcher";
   launcher.type = "button";
-  launcher.textContent = "打开会话导航";
+  launcher.textContent = "‹";
+  launcher.setAttribute("aria-label", "打开会话导航");
+  launcher.setAttribute("aria-expanded", "false");
   launcher.hidden = true;
 
   heading.append(title, count);
@@ -206,7 +211,16 @@
   let scrollFrame = 0;
 
   function getMessages() {
-    return Array.from(document.querySelectorAll(MESSAGE_SELECTOR)).filter(
+    const turns = Array.from(document.querySelectorAll(TURN_SELECTOR));
+    const candidates = turns.length
+      ? turns
+      : Array.from(document.querySelectorAll(FALLBACK_MESSAGE_SELECTOR)).map(
+          (element) =>
+            element.closest("[data-content-search-unit-key]") || element
+        );
+    const uniqueCandidates = Array.from(new Set(candidates));
+
+    return uniqueCandidates.filter(
       (message) => {
         const style = window.getComputedStyle(message);
         return (
@@ -218,8 +232,33 @@
     );
   }
 
+  function getMessageContent(message) {
+    if (message.matches(TURN_SELECTOR)) {
+      return (
+        message.querySelector("[data-user-message-bubble]") ||
+        message.querySelector("[data-chatgpt-assistant-response]") ||
+        message
+      );
+    }
+
+    return message;
+  }
+
+  function getMessageRole(message) {
+    if (message.matches(TURN_SELECTOR)) {
+      const userMessage = message.querySelector('[data-conversation-role="user"]');
+      return userMessage ? `第 ${messages.indexOf(message) + 1} 轮` : "ChatGPT";
+    }
+
+    const role = message.querySelector("[data-conversation-role]")?.getAttribute(
+      "data-conversation-role"
+    );
+    return role === "user" ? "你" : "ChatGPT";
+  }
+
   function getPreview(message) {
-    const text = (message.innerText || message.textContent || "")
+    const content = getMessageContent(message);
+    const text = (content.innerText || content.textContent || "")
       .replace(/\s+/g, " ")
       .trim();
 
@@ -240,10 +279,7 @@
 
     const role = document.createElement("span");
     role.className = "role";
-    role.textContent =
-      message.getAttribute("data-message-author-role") === "user"
-        ? "你"
-        : "ChatGPT";
+    role.textContent = getMessageRole(message);
 
     const preview = document.createElement("span");
     preview.className = "preview";
@@ -262,10 +298,7 @@
   function updateItem(button, message) {
     const role = button.querySelector(".role");
     const preview = button.querySelector(".preview");
-    const nextRole =
-      message.getAttribute("data-message-author-role") === "user"
-        ? "你"
-        : "ChatGPT";
+    const nextRole = getMessageRole(message);
     const nextPreview = getPreview(message);
 
     if (role.textContent !== nextRole) {
@@ -289,7 +322,7 @@
 
   function refresh() {
     messages = getMessages();
-    count.textContent = messages.length ? `${messages.length} 条` : "";
+    count.textContent = messages.length ? `${messages.length} 轮` : "";
 
     if (messages.length === 0) {
       itemByMessage.clear();
@@ -342,8 +375,12 @@
 
     return Boolean(
       element &&
-        (element.matches(MESSAGE_SELECTOR) ||
-          element.closest(MESSAGE_SELECTOR))
+        (element.matches(TURN_SELECTOR) ||
+          element.closest(TURN_SELECTOR) ||
+          element.matches(FALLBACK_MESSAGE_SELECTOR) ||
+          element.closest(FALLBACK_MESSAGE_SELECTOR) ||
+          element.matches("[data-content-search-unit-key]") ||
+          element.closest("[data-content-search-unit-key]"))
     );
   }
 
@@ -384,11 +421,13 @@
   closeButton.addEventListener("click", () => {
     panel.hidden = true;
     launcher.hidden = false;
+    launcher.setAttribute("aria-expanded", "false");
   });
 
   launcher.addEventListener("click", () => {
     panel.hidden = false;
     launcher.hidden = true;
+    launcher.setAttribute("aria-expanded", "true");
     updateActiveFromScroll();
   });
 
